@@ -452,6 +452,20 @@ var LiffApp = (function () {
     }
   }
 
+  /**
+   * รอบ 64: ส่งคำขอแล้วไม่รอผล (keepalive — ส่งออกไปได้แม้หน้าเว็บกำลังปิด) สำหรับงานเบื้องหลังที่เซิร์ฟเวอร์มีทางสำรองเอง
+   * ใช้กับ finalizeStock หลังทำ PDF (ไม่ถึง / ล้ม = ซิงก์ 5 นาทีหักให้) — ไม่ throw ไม่แสดงอะไร
+   */
+  function fire(action, payload) {
+    var idToken = '';
+    try { idToken = liff.getIDToken() || ''; } catch (e) { idToken = ''; }
+    var body = Object.assign({}, payload || {}, { action: action, idToken: idToken, type: (payload && payload.type) || MODE });
+    try {
+      var p = fetch(CFG.API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), keepalive: true, cache: 'no-store' });
+      if (p && p.catch) p.catch(function () { /* ไม่เป็นไร */ });
+    } catch (e) { /* ไม่เป็นไร */ }
+  }
+
   async function apiFetch(body) {
     var res;
     try {
@@ -918,7 +932,7 @@ var LiffApp = (function () {
     liffUrl: liffUrl, themeHex: themeHex, cardFlex: cardFlex, canShareFiles: canShareFiles, pdfFile: pdfFile, // รอบ 36
     printAs: printAs, fileDate: fileDate, // รอบ 30
     isIos: isIos, inLineBrowser: inLineBrowser, standalone: standalone, externalUrl: externalUrl, outsideHelp: outsideHelp, openOutside: openOutside, // รอบ 31
-    start: start, api: api, showError: showError, showApiError: showApiError, isRetryable: isRetryable,
+    start: start, api: api, fire: fire, showError: showError, showApiError: showApiError, isRetryable: isRetryable,
     isDenied: isDenied, isAuthFail: isAuthFail, showDenied: showDenied, accessRequestText: accessRequestText,
     inClient: inClient, relogin: relogin, toast: toast, uuid: uuid, docNoText: docNoText, sheet: sheet, closeSheets: closeSheets, esc: esc, el: el, loading: loading,
     MODE: MODE, MODE_LABEL: MODE_LABEL, isCash: isCash, docParam: docParam, sameNo: sameNo,

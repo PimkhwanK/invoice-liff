@@ -881,15 +881,25 @@
       if (!p.ok) {
         if (LiffApp.isDenied(p.code)) return LiffApp.showApiError(p, scr);
         mark('pdf', 'fail');
+        finalizeLater(r);
         return showPdfFailed(Object.assign({}, r, { pdfError: 'บันทึกบิล #' + LiffApp.docNoText(r.docNo) + ' แล้ว แต่สร้าง PDF ไม่สำเร็จ กด "ลองอีกครั้ง"' }));
       }
       r = Object.assign({}, r, { pdfUrl: p.pdfUrl });
       AppData.patchDoc(r.docNo, { pdfUrl: p.pdfUrl, hasPdf: true });
     }
     mark('pdf', 'done', 'สร้าง PDF แล้ว');
+    finalizeLater(r); // รอบ 64: หักสต็อก/ต้นทุนเบื้องหลัง (ต่อจาก PDF — ไม่แย่ง lock กับการทำ PDF)
     // ขั้นที่ 3: ส่งเข้าแชท (finish)
     mark('send', 'doing');
     await finish(r);
+  }
+
+  /**
+   * รอบ 64: เซิร์ฟเวอร์ยังไม่หักสต็อก/ต้นทุนของบิลนี้ (stockDeferred) → ส่ง finalizeStock ต่อโดยไม่รอผล ผู้ใช้ไปต่อได้เลย
+   * (ส่งไม่ถึง / ปิดหน้าก่อน / ล้มเหลว → ซิงก์ 5 นาทีของ Apps Script หักให้ภายหลัง — รันซ้ำได้ ไม่หักซ้ำ) / เซิร์ฟเวอร์เก่าไม่ส่งค่านี้ = ไม่ทำอะไร
+   */
+  function finalizeLater(r) {
+    if (r && r.stockDeferred) LiffApp.fire('finalizeStock', { type: 'tax' });
   }
 
   /**

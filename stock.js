@@ -42,12 +42,22 @@
   // รอบ 42: เติมยี่ห้อจากหน้าจัดการแล้ว → เปิดหน้าสต็อกครั้งถัดไปดึงใหม่ (จัดกลุ่มตามยี่ห้อใหม่)
   document.addEventListener('app:stock-stale', function () { fetched = false; });
 
-  function load() {
+  var finalizing = false; // รอบ 64
+  function load(again) {
     return tapi('stockData').then(function (r) {
       if (!r.ok) return r;
       data = r;
       fetched = true;
       LiffApp.keep('stock', r);
+      // รอบ 64: มีบิลที่ยังไม่หักสต็อก (ปกติหักเสร็จภายในไม่ถึงนาทีหลังออกบิล) → ขอให้หักตอนนี้เบื้องหลัง เสร็จแล้วโหลดยอดใหม่ครั้งเดียว
+      if (r.pending && !again && !finalizing) {
+        finalizing = true;
+        tapi('finalizeStock', { from: 'stock' }).then(function (f) {
+          finalizing = false;
+          if (!(f && f.ok && f.done)) return;
+          return load(true).then(function (r2) { if (r2.ok && Shell.isCurrent(scr) && !scr.params.barcode) drawList(); });
+        });
+      }
       // จุด B: เทียบรายการสินค้ากับ Supabase เงียบ ๆ (ผลที่โหลดอยู่แล้ว ไม่เรียก Apps Script เพิ่ม)
       if (typeof Shadow === 'object') { try { Shadow.after('stockData', {}, r); } catch (e) { /* เงียบ */ } }
       return r;
@@ -128,7 +138,7 @@
       $('stock-sort').addEventListener('change', function (e) { sortBy = SORTS[e.target.value] ? e.target.value : 'desc'; LiffApp.keep('stock-sort', sortBy); drawLists(); });
     }
     $('stock-pending-box').innerHTML = data.pending
-      ? '<section class="card alert warn" id="stock-pending">มีบิลที่ยังตัดสต็อกไม่ครบ ระบบกำลังตัดให้อัตโนมัติ ยอดอาจยังไม่ตรง</section>' : '';
+      ? '<section class="card alert warn" id="stock-pending">มีบิลล่าสุดที่ยังตัดสต็อกไม่เสร็จ ระบบกำลังตัดให้อัตโนมัติ ยอดจะอัปเดตเอง</section>' : '';
     // รอบ 63: ล็อตที่ยังไม่มีต้นทุน (แก้ในชีตเอง / บันทึกก่อนบังคับใส่ต้นทุน) → กำไรไม่ครบ
     var nc = Number(data.noCostCount) || 0;
     $('stock-nocost-box').innerHTML = nc > 0

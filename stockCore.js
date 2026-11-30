@@ -366,7 +366,9 @@ function stockMoveEffects(moves) {
  * @param {object} o {
  *   books: [{ kind: 'tax'|'cash', docs, items }]   แถวเอกสาร / รายการของแต่ละไฟล์
  *   moves: ทุกแถวของแท็บความเคลื่อนไหว, names: {bc: ชื่อสินค้า}, at, by
+ *   billTime: true = รายการขายใช้เวลาออกบิล (created_at) + ผู้ออกบิล (issued_by) ไม่ใส่เหตุผล (รอบ 64 finalize หลังออกบิล)
  * }
+ * รอบ 64: รายการขายเรียงตามเวลาออกบิลข้ามสองไฟล์ (เดิมเรียงตามไฟล์แล้วแถว) / คืนจากยกเลิกต่อท้าย
  * @returns {{moves: object[], balances: {bc: {qty, since}}, sales: number, returns: number}} balances = ยอดจริงหลังเพิ่มรายการเหล่านี้
  */
 function stockSyncPlan(o) {
@@ -382,11 +384,19 @@ function stockSyncPlan(o) {
   });
   var out = [];
   var counts = { sales: 0, returns: 0 };
-  function add(bc, qty, kind, ref) {
+  function add(bc, qty, kind, ref, d) {
     bal[bc].qty = stockRound(bal[bc].qty + qty);
-    out.push({ at: o.at, barcode: bc, name: (o.names && o.names[bc]) || '', kind: kind, qty: qty, balance: bal[bc].qty, ref: ref, reason: 'ตามแก้อัตโนมัติ', by: o.by || '', request_id: '' });
+    // รอบ 64 (billTime): รายการขาย = เวลาออกบิล + ผู้ออกบิล แบบเดียวกับการหักทันที (stockPlanSale) — รายงานรายวัน / ช่วงต้นทุนใช้เวลานี้
+    var own = o.billTime && d;
+    out.push({
+      at: own ? stockText(d.created_at) : o.at, barcode: bc, name: (o.names && o.names[bc]) || '', kind: kind, qty: qty, balance: bal[bc].qty, ref: ref,
+      reason: own ? '' : 'ตามแก้อัตโนมัติ', by: own ? stockText(d.issued_by) || o.by || '' : o.by || '', request_id: ''
+    });
   }
-  (o.books || []).forEach(function (book) {
+  // รอบ 64: หักตามเวลาออกบิลข้ามสองไฟล์ (ต้นทุน FIFO ตัดล็อตตามลำดับรายการนี้) — เวลาเท่ากัน = ลำดับไฟล์ แล้วลำดับแถว / คืนจากยกเลิกทำหลังขายทั้งหมด
+  var sales = [];
+  var returns = [];
+  (o.books || []).forEach(function (book, bi) {
     var itemsOf = {};
     // รอบ 24: ใบกำกับ — รายการเป็นของบิล (เลขที่ + ประเภท) / ใบเงินสด — เลขที่อย่างเดียว
     var owners = book.kind === 'tax' ? taxItemOwners(book.docs, book.items) : null;
@@ -400,19 +410,27 @@ function stockSyncPlan(o) {
       var ref = stockRef(book.kind, d.doc_no, d.doc_type);
       var cancelled = stockText(d.status) === 'cancelled';
       var deduct = stockDeducts(book.kind, d.doc_type); // รอบ 21: ใบเสร็จรับเงินไม่หัก (ยกเลิก = คืนเฉพาะที่เคยหักจริง)
-      stockSaleLines(itemsOf[key]).forEach(function (l) {
-        var k = ref + '|' + l.barcode;
-        var b = bal[l.barcode];
-        if (cancelled) {
-          var need = stockRound((sold[k] || 0) - (back[k] || 0));
-          if (b && need > 0) { add(l.barcode, need, STOCK_KIND.ret, ref); back[k] = stockRound((back[k] || 0) + need); counts.returns++; }
-          return;
-        }
-        if (!deduct || !b || sold[k] || !(b.since <= stockText(d.created_at))) return;
-        add(l.barcode, -l.qty, STOCK_KIND.sale, ref);
-        sold[k] = l.qty;
-        counts.sales++;
-      });
+      var lines = stockSaleLines(itemsOf[key]);
+      if (cancelled) returns.push({ ref: ref, lines: lines });
+      else if (deduct) sales.push({ at: stockText(d.created_at), bi: bi, di: di, ref: ref, lines: lines, d: d });
+    });
+  });
+  sales.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.bi - b.bi || a.di - b.di; });
+  sales.forEach(function (s) {
+    s.lines.forEach(function (l) {
+      var k = s.ref + '|' + l.barcode;
+      var b = bal[l.barcode];
+      if (!b || sold[k] || !(b.since <= s.at)) return;
+      add(l.barcode, -l.qty, STOCK_KIND.sale, s.ref, s.d);
+      sold[k] = l.qty;
+      counts.sales++;
+    });
+  });
+  returns.forEach(function (r) {
+    r.lines.forEach(function (l) {
+      var k = r.ref + '|' + l.barcode;
+      var need = stockRound((sold[k] || 0) - (back[k] || 0));
+      if (bal[l.barcode] && need > 0) { add(l.barcode, need, STOCK_KIND.ret, r.ref); back[k] = stockRound((back[k] || 0) + need); counts.returns++; }
     });
   });
   return { moves: out, balances: bal, sales: counts.sales, returns: counts.returns };
