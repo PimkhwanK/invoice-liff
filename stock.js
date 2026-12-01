@@ -17,7 +17,11 @@
   var view = null;
   var acts = null;
   var data = null;      // คำตอบ stockData { ready, pending, products, message }
-  var fetched = false;  // ดึงจากเซิร์ฟเวอร์แล้วในการเปิดครั้งนี้
+  var fetchedAt = 0;    // เวลาที่ดึงจากเซิร์ฟเวอร์สำเร็จล่าสุด (0 = ยังไม่ได้ดึงในการเปิดครั้งนี้)
+  // 2026-12-02: ยอดเปลี่ยนจากเครื่องอื่น (ของเข้า / ออกบิล) → หน้าที่เปิดค้างไว้ดึงใหม่เบื้องหลังเมื่อกลับเข้าหน้าสต็อก / กลับเข้าแอป
+  var REFRESH_MS = 30 * 1000;     // ดึงใหม่ได้เมื่อข้อมูลเก่ากว่านี้
+  var BUSY_RETRY_MS = 5 * 1000;   // กำลังกรอกฟอร์ม/ค้นหา → ตรวจใหม่ทุกเท่านี้
+  var FINALIZE_GAP_MS = 2 * 60 * 1000; // ขอหักบิลที่ค้าง (finalizeStock) จากหน้านี้ไม่ถี่กว่านี้
   var term = '';
   var KIND = {
     in: { title: 'ของเข้า', desc: 'มีของมาส่งเพิ่ม', note: 'หมายเหตุ (ไม่บังคับ)', hint: 'เช่น รับจากโรงงาน รอบเช้า', qty: 'จำนวนที่รับเข้า' },
@@ -40,18 +44,23 @@
   // ---------- ข้อมูล
 
   // รอบ 42: เติมยี่ห้อจากหน้าจัดการแล้ว → เปิดหน้าสต็อกครั้งถัดไปดึงใหม่ (จัดกลุ่มตามยี่ห้อใหม่)
-  document.addEventListener('app:stock-stale', function () { fetched = false; });
+  document.addEventListener('app:stock-stale', function () { fetchedAt = 0; });
 
   var finalizing = false; // รอบ 64
+  var lastFinalizeAt = 0;
+  var loading = null;     // คำขอ stockData ที่กำลังวิ่ง (ไม่ส่งซ้อน)
   function load(again) {
-    return tapi('stockData').then(function (r) {
+    if (!again && loading) return loading;
+    var p = tapi('stockData').then(function (r) {
       if (!r.ok) return r;
       data = r;
-      fetched = true;
+      fetchedAt = Date.now();
       LiffApp.keep('stock', r);
       // รอบ 64: มีบิลที่ยังไม่หักสต็อก (ปกติหักเสร็จภายในไม่ถึงนาทีหลังออกบิล) → ขอให้หักตอนนี้เบื้องหลัง เสร็จแล้วโหลดยอดใหม่ครั้งเดียว
-      if (r.pending && !again && !finalizing) {
+      // 2026-12-02: ดึงใหม่เบื้องหลังได้บ่อยขึ้น → ขอหักจากหน้านี้ไม่ถี่กว่า FINALIZE_GAP_MS
+      if (r.pending && !again && !finalizing && Date.now() - lastFinalizeAt >= FINALIZE_GAP_MS) {
         finalizing = true;
+        lastFinalizeAt = Date.now();
         tapi('finalizeStock', { from: 'stock' }).then(function (f) {
           finalizing = false;
           if (!(f && f.ok && f.done)) return;
@@ -62,7 +71,58 @@
       if (typeof Shadow === 'object') { try { Shadow.after('stockData', {}, r); } catch (e) { /* เงียบ */ } }
       return r;
     });
+    if (!again) {
+      loading = p;
+      var done = function () { if (loading === p) loading = null; };
+      p.then(done, done);
+    }
+    return p;
   }
+
+  // ---------- 2026-12-02: ดึงใหม่เบื้องหลัง (แสดงยอดที่จำไว้ก่อน ไม่ขึ้นหน้าโหลด ไม่แสดงข้อผิดพลาด)
+
+  var retryTimer = null;
+  var redrawLater = false;
+  /** อยู่ที่รายการสินค้า (ไม่ใช่หน้าสินค้า) และหน้าเว็บแสดงอยู่ */
+  function onList() { return !!scr && Shell.isCurrent(scr) && !scr.params.barcode && document.visibilityState !== 'hidden'; }
+  /** กำลังใช้งานฟอร์ม: แผ่นเลื่อน (ของเข้า / ของออก / แก้ยอด / ตั้งเตือน) เปิดอยู่ หรือกำลังพิมพ์/เลือกในหน้านี้ (ช่องค้นหา) */
+  function busy() {
+    if (document.querySelector('.sheet-back')) return true;
+    var a = document.activeElement;
+    return !!(a && view && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  }
+  function retryLater() {
+    if (!retryTimer) retryTimer = setTimeout(function () { retryTimer = null; refreshSoon(); }, BUSY_RETRY_MS);
+  }
+  /** วาดยอดใหม่โดยไม่สร้างหน้าใหม่ (ช่องค้นหา แท็บ ตำแหน่งเลื่อน คงเดิม) */
+  function redrawQuiet() {
+    if (!data || !data.ready || !$('stock-q')) return drawList();
+    $('stock-pending-box').innerHTML = data.pending
+      ? '<section class="card alert warn" id="stock-pending">มีบิลล่าสุดที่ยังตัดสต็อกไม่เสร็จ ระบบกำลังตัดให้อัตโนมัติ ยอดจะอัปเดตเอง</section>' : '';
+    var nc = Number(data.noCostCount) || 0;
+    $('stock-nocost-box').innerHTML = nc > 0
+      ? '<section class="card alert warn nocost-box" id="stock-nocost"><div>มี ' + nc + ' ล็อตยังไม่มีต้นทุน กำไรของบิลที่ขายจากล็อตเหล่านี้ยังไม่ครบ</div>' +
+        '<button type="button" class="btn nocost-btn" id="nocost-open">ดูรายการ</button></section>' : '';
+    drawLists();
+  }
+  /** ข้อมูลเก่ากว่า REFRESH_MS → ดึงใหม่เบื้องหลัง (ไม่ซ้อน) / กำลังกรอกฟอร์ม → เลื่อนไป / ล้ม → ยอดเดิม เงียบ */
+  function refreshSoon() {
+    if (!onList()) return;
+    if (redrawLater) {
+      if (busy()) return retryLater();
+      redrawLater = false;
+      redrawQuiet();
+    }
+    if (loading || !fetchedAt || Date.now() - fetchedAt < REFRESH_MS) return;
+    if (busy()) return retryLater();
+    load().then(function (r) {
+      if (!r || !r.ok || !onList()) return;
+      if (busy()) { redrawLater = true; retryLater(); return; }
+      redrawQuiet();
+    }, function () { /* เงียบ — ยอดเดิมยังแสดง */ });
+  }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') refreshSoon(); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) refreshSoon(); });
 
   async function show(s, params) {
     LiffApp.closeSheets();
@@ -75,12 +135,14 @@
     if (data) {
       drawList();
       if (listScroll !== null) { Shell.scrollTo(scr, listScroll); listScroll = null; }
-      if (!fetched) {
+      if (!fetchedAt) {
         LiffApp.syncing(true, scr);
         var r0 = await load();
         LiffApp.syncing(false, scr);
         if (!r0.ok) { if (LiffApp.isAuthFail(r0.code)) return LiffApp.showApiError(r0, scr); return LiffApp.toast('อัปเดตยอดไม่สำเร็จ ยอดที่เห็นอาจไม่ใช่ล่าสุด', true); }
         if (Shell.isCurrent(scr) && !scr.params.barcode) drawList();
+      } else {
+        refreshSoon(); // 2026-12-02: กลับเข้าหน้าสต็อก → ดึงใหม่เบื้องหลังถ้าข้อมูลเก่ากว่า 30 วินาที
       }
       return Shell.drawn(scr);
     }
