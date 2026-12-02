@@ -154,10 +154,37 @@ var Shadow = (function () {
         if (out.length >= MAX_DIFFS) return;
         if (!(k in y)) out.push({ path: sec + '/' + k, note: 'ไม่มีในระบบใหม่' });
         else if (!(k in x)) out.push({ path: sec + '/' + k, note: 'ไม่มีในระบบเดิม' });
-        else if (JSON.stringify(x[k]) !== JSON.stringify(y[k])) out.push({ path: sec + '/' + k, note: 'ค่าต่างกัน' });
+        else if (JSON.stringify(x[k]) !== JSON.stringify(y[k])) subDiffs(sec + '/' + k, x[k], y[k], out);
       });
     });
     return out;
+  }
+
+  /**
+   * 2026-12-02: ค่าเป็นกลุ่มช่อง (เช่น totals/prev = { n, sale, profit, complete, incomplete, before }) → บอกช่องย่อยที่ต่าง (ไม่มีตัวเลข)
+   * เช่น totals/prev/incomplete — ครั้งหน้ารู้ทันทีว่าต่างที่จำนวนบิล ต้นทุนไม่ครบ หรือยอด / ไม่ใช่กลุ่มช่อง (ตัวเลข ข้อความ แถว) = แบบเดิม
+   */
+  function isGroup(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+  function subDiffs(path, a, b, out) {
+    if (!isGroup(a) || !isGroup(b)) return out.push({ path: path, note: 'ค่าต่างกัน' });
+    var keys = {};
+    Object.keys(a).forEach(function (k) { keys[k] = true; });
+    Object.keys(b).forEach(function (k) { keys[k] = true; });
+    Object.keys(keys).sort().forEach(function (k) {
+      if (out.length >= MAX_DIFFS) return;
+      if (!(k in b)) out.push({ path: path + '/' + k, note: 'ไม่มีในระบบใหม่' });
+      else if (!(k in a)) out.push({ path: path + '/' + k, note: 'ไม่มีในระบบเดิม' });
+      else if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) out.push({ path: path + '/' + k, note: 'ค่าต่างกัน' });
+    });
+  }
+
+  /**
+   * 2026-12-02: การ์ดกำไร — ช่วงวันที่ของสองฝั่งไม่ตรงกัน (เช่น api รุ่นก่อน 28 พ.ย. ที่ยังไม่ตรวจช่วง) = เทียบผิดชุด ไม่ใช่ข้อมูลต่าง → ไม่ส่งผล "ไม่ตรง"
+   * (api รุ่นปัจจุบันตรวจเองแล้ว: ตอบ drop + จดว่า "ข้าม (อื่น ๆ)" ก่อนถึงตรงนี้)
+   */
+  function rangeDiffers(action, gas, other) {
+    if (action !== 'profitData' || !gas || !other || gas.ready === false || other.ready === false) return false;
+    return (gas.from || '') !== (other.from || '') || (gas.to || '') !== (other.to || '');
   }
 
   // ---------- เรียก api ของ Supabase (ไม่ผ่าน LiffApp.api — คนละเซิร์ฟเวอร์)
@@ -252,6 +279,7 @@ var Shadow = (function () {
         if (denied(r)) { left = []; return; }
         if (r.ok && !r.comparable && (r.skip === 'changed' || r.drop)) continue; // ข้อมูลเปลี่ยนหลังเวลาอ่าน / ช่วงไม่ตรง → ผลนี้เทียบไม่ได้อีก (api จดเหตุผลแล้ว)
         if (!r.ok || !r.comparable) { left.push(p); continue; } // ยังไม่มีรอบซิงก์ใหม่พอ / ล่ม → ลองใหม่
+        if (rangeDiffers(p.action, p.result, r[RESULT[p.action]])) continue; // ช่วงไม่ตรง → ทิ้งผลนี้ (ไม่นับเป็นไม่ตรง)
         var diffs = COMPARE[p.action](p.result, r[RESULT[p.action]]);
         var rep = await call('shadowReport', {
           check: { action: p.action, args: p.args, gasAgoMs: Math.max(0, Date.now() - p.gasAt), syncReadAt: r.syncReadAt, ok: !diffs.length, diffs: diffs, cid: p.cid }

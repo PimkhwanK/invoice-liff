@@ -50,10 +50,12 @@
   function deviceToday() {
     return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
   }
+  // 2026-12-02: ค่าที่ใหม่กว่าระหว่างข้อมูลที่จำไว้กับวันที่ของเครื่อง — เปิดหน้าครั้งแรกของวันใหม่ ข้อมูลที่จำไว้ยังเป็นของเมื่อวาน
+  //   (เดิมใช้ของเมื่อวาน → ขอกำไรด้วยวันเก่าแล้วขอซ้ำเมื่อสรุปยอดขายมาถึง + ส่งวันเก่าไปเทียบกับระบบใหม่ = ไม่ตรงปลอม)
   function today() {
-    var best = '';
+    var best = deviceToday();
     Object.keys(data).forEach(function (y) { if (data[y].today > best) best = data[y].today; });
-    return best || deviceToday();
+    return best;
   }
   function thisYear() { return Number(today().slice(0, 4)); }
 
