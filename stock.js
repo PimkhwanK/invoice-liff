@@ -49,9 +49,29 @@
   var finalizing = false; // รอบ 64
   var lastFinalizeAt = 0;
   var loading = null;     // คำขอ stockData ที่กำลังวิ่ง (ไม่ส่งซ้อน)
+  /** 2026-12-02: อ่านจากระบบใหม่ก่อนถ้าเปิดไว้ (shadow.js Shadow.prefer — ปิด = คำขอเดิม) */
+  function prefer(action, args, gas, late) {
+    return typeof Shadow === 'object' && Shadow.prefer ? Shadow.prefer(action, args, gas, late) : gas();
+  }
   function load(again) {
     if (!again && loading) return loading;
-    var p = tapi('stockData').then(function (r) {
+    var gas = function () { return tapi('stockData'); };
+    var src = again ? gas() : prefer('stockData', {}, gas, function (g, same) {
+      // ผลของ Apps Script ที่มาทีหลัง: เก็บ + เทียบตามเดิม / ตัวเลขต่าง → วาดใหม่ด้วยผลนี้
+      gotStock(g, false);
+      if (same || !g.ok || !Shell.isCurrent(scr) || scr.params.barcode) return;
+      if (busy()) { redrawLater = true; retryLater(); } else redrawQuiet();
+    });
+    var p = src.then(function (r) { return gotStock(r, again); });
+    if (!again) {
+      loading = p;
+      var done = function () { if (loading === p) loading = null; };
+      p.then(done, done);
+    }
+    return p;
+  }
+  function gotStock(r, again) {
+    {
       if (!r.ok) return r;
       data = r;
       fetchedAt = Date.now();
@@ -70,13 +90,7 @@
       // จุด B: เทียบรายการสินค้ากับ Supabase เงียบ ๆ (ผลที่โหลดอยู่แล้ว ไม่เรียก Apps Script เพิ่ม)
       if (typeof Shadow === 'object') { try { Shadow.after('stockData', {}, r); } catch (e) { /* เงียบ */ } }
       return r;
-    });
-    if (!again) {
-      loading = p;
-      var done = function () { if (loading === p) loading = null; };
-      p.then(done, done);
     }
-    return p;
   }
 
   // ---------- 2026-12-02: ดึงใหม่เบื้องหลัง (แสดงยอดที่จำไว้ก่อน ไม่ขึ้นหน้าโหลด ไม่แสดงข้อผิดพลาด)
@@ -663,7 +677,14 @@
     var seq = ++repSeq;
     var body = $('rep-body');
     LiffApp.loading('กำลังทำรายงาน…', body);
-    var r = await tapi('stockReport', { period: rep.period, month: rep.month, from: rep.from, to: rep.to });
+    var gas = function () { return tapi('stockReport', { period: rep.period, month: rep.month, from: rep.from, to: rep.to }); };
+    var args = repArgs();
+    var r = await (args ? prefer('stockReport', args, gas, function (g, same) {
+      if (seq !== repSeq || !Shell.isCurrent(scr) || !$('rep-body')) return;
+      repData = g;
+      if (typeof Shadow === 'object') { try { Shadow.after('stockReport', { period: g.period, month: g.month || '', from: g.from, to: g.to, today: g.today }, g); } catch (e) { /* เงียบ */ } }
+      if (!same) drawReport();
+    }) : gas());
     if (seq !== repSeq || !Shell.isCurrent(scr) || !$('rep-body')) return;
     if (!r.ok) {
       if (LiffApp.isAuthFail(r.code)) return LiffApp.showApiError(r, scr);
@@ -674,6 +695,14 @@
     // จุด B: เทียบแท็บรายงานกับ Supabase เงียบ ๆ (ช่วงที่เปิดดู — การ์ดในหน้าจัดการบอกว่าช่วงไหนเทียบแล้ว)
     if (typeof Shadow === 'object') { try { Shadow.after('stockReport', { period: r.period, month: r.month || '', from: r.from, to: r.to, today: r.today }, r); } catch (e) { /* เงียบ */ } }
     drawReport();
+  }
+
+  /** 2026-12-02: อาร์กิวเมนต์ของรายงานสต็อกแบบที่ระบบใหม่รับ (ช่วงคำนวณบนเครื่องแบบเดียวกับ Apps Script — ไม่ตรง = ผลของ Apps Script แก้ให้) / เลือกไม่ครบ = null */
+  function repArgs() {
+    if (typeof stockReportRange !== 'function') return null;
+    var t = repToday();
+    var rr = stockReportRange({ period: rep.period, month: rep.month, from: rep.from, to: rep.to }, t);
+    return rr && !rr.error ? { period: rr.period, month: rep.period === 'pick' ? rep.month || '' : '', from: rr.from, to: rr.to, today: t } : null;
   }
 
   function repRangeText(r) { return thDate(r.from) + ' – ' + thDate(r.to); }

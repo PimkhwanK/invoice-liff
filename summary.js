@@ -102,9 +102,23 @@
   function fetchYear(year) {
     if (pending[year]) return pending[year];
     if (data[year]) LiffApp.syncing(true, scr);
-    pending[year] = tapi('summaryData', { year: year }).then(function (r) {
+    var gas = function () { return tapi('summaryData', { year: year }); };
+    pending[year] = prefer('summaryData', { year: year, today: today() }, gas, function (g, same) { gotYear(year, g, same); }).then(function (r) {
       delete pending[year];
       if (!Object.keys(pending).length) LiffApp.syncing(false, scr);
+      return gotYear(year, r, false);
+    });
+    return pending[year];
+  }
+
+  /** 2026-12-02: อ่านจากระบบใหม่ก่อนถ้าเปิดไว้ (shadow.js Shadow.prefer — ปิด = คำขอเดิม) */
+  function prefer(action, args, gas, late) {
+    return typeof Shadow === 'object' && Shadow.prefer ? Shadow.prefer(action, args, gas, late) : gas();
+  }
+
+  /** ผลสรุปยอดขายของปี (quiet = ผลของ Apps Script ที่มาหลังผลระบบใหม่และตัวเลขตรงกัน → ไม่วาดใหม่) */
+  function gotYear(year, r, quiet) {
+    {
       if (!r.ok) {
         // มีข้อมูลที่จำไว้แสดงอยู่แล้ว → บอกสั้น ๆ (ตัวเลขเดิมยังอยู่) / ไม่มีสิทธิ์ → หน้าไม่มีสิทธิ์
         if (data[year] && !LiffApp.isAuthFail(r.code)) { if (salesOn()) LiffApp.toast('อัปเดตตัวเลขไม่สำเร็จ ตัวเลขที่เห็นอาจไม่ใช่ล่าสุด', true); }
@@ -117,10 +131,9 @@
       if (typeof Shadow === 'object') { try { Shadow.after('summaryData', { year: year, today: r.summary.today }, r.summary); } catch (e) { /* เงียบ */ } }
       LiffApp.keep('sales-' + year, r.summary);
       if ('stockLow' in r) { stockLow = r.stockLow; LiffApp.keep('stock-low', r.stockLow); }
-      if (salesOn() && yearOf() === year) draw(); // รอบ 54: มุมมองกำไรรายบิล / ใบเช็คยอด → ไม่วาดทับ
+      if (!quiet && salesOn() && yearOf() === year) draw(); // รอบ 54: มุมมองกำไรรายบิล / ใบเช็คยอด → ไม่วาดทับ
       return r;
-    });
-    return pending[year];
+    }
   }
 
   /**
@@ -421,8 +434,18 @@
     }
     // 2026-11-28: จำช่วง/การเรียงตอนขอ — คำตอบกลับมาหลังผู้ใช้เปลี่ยนช่วงได้ (เดิมอ่านค่าที่เลือกอยู่ตอนคำตอบกลับ → ส่งผล "วันนี้" ไปเทียบในชื่อ "เดือนนี้")
     var asked = { period: periodArg(), shopSort: shopBy, prodSort: prodBy, today: today() };
-    profitWait[key] = tapi('profitData', { period: asked.period, shopSort: asked.shopSort, prodSort: asked.prodSort }).then(function (r) {
+    var gas = function () { return tapi('profitData', { period: asked.period, shopSort: asked.shopSort, prodSort: asked.prodSort }); };
+    var ap = asked.period;
+    profitWait[key] = prefer('profitData', { period: ap, kind: ap.kind, year: ap.year, month: ap.month, date: ap.date, today: asked.today, shopSort: asked.shopSort, prodSort: asked.prodSort },
+      gas, function (g, same) { gotProfit(key, asked, g, same); }).then(function (r) {
       delete profitWait[key];
+      gotProfit(key, asked, r, false);
+    });
+  }
+
+  /** ผลการ์ดกำไรของช่วงที่ขอ (quiet = ผลของ Apps Script ที่มาหลังผลระบบใหม่และตัวเลขตรงกัน → ไม่วาดใหม่) */
+  function gotProfit(key, asked, r, quiet) {
+    {
       if (r.ok) {
         profits[key] = r;
         if (r.ready) profitKeepNew(key, r);
@@ -439,10 +462,10 @@
       } else {
         profits[key] = { ok: false, error: r.error };
       }
-      if (!salesOn() || profitKeyOf() !== key || !$('sum-total')) return;
+      if (quiet || !salesOn() || profitKeyOf() !== key || !$('sum-total')) return;
       drawKey();
       if (tab === 'shops' || tab === 'products') drawBody();
-    });
+    }
   }
 
   /** ป้ายเล็กบนการ์ดกำไร: ค่าที่แสดงมาจากที่จำไว้ ยังไม่ใช่ค่าล่าสุด */
@@ -1091,7 +1114,14 @@
     view.dataset.view = 'bills';
     LiffApp.loading('กำลังคำนวณกำไรรายบิล…', view); // แทนเนื้อหาเดิมทันที (สวิตช์กับเนื้อหาตรงกันตั้งแต่แตะ)
     var r;
-    try { r = await tapi('profitBills', { offset: 0, limit: PB_PAGE }); } catch (e) { r = { ok: false, error: 'โหลดกำไรรายบิลไม่สำเร็จ' }; }
+    var gas = function () { return tapi('profitBills', { offset: 0, limit: PB_PAGE }); };
+    try {
+      r = await prefer('profitBills', { limit: PB_PAGE }, gas, function (g, same) {
+        if (typeof Shadow === 'object') { try { Shadow.after('profitBills', { limit: PB_PAGE }, g); } catch (e) { /* เงียบ */ } }
+        if (same || seq !== pbSeq || !Shell.isCurrent(scr) || sumView !== 'bills' || screenKind !== 'bills') return;
+        try { billsPage(g); } catch (e) { pbList = []; renderFail('กำไรรายบิล', e); }
+      });
+    } catch (e) { r = { ok: false, error: 'โหลดกำไรรายบิลไม่สำเร็จ' }; }
     if (seq !== pbSeq || !Shell.isCurrent(scr) || sumView !== 'bills' || screenKind !== 'bills') return;
     if (!r.ok) {
       if (LiffApp.isAuthFail(r.code)) return LiffApp.showApiError(r, scr);

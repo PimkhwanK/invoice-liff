@@ -260,7 +260,7 @@ var Shadow = (function () {
   }
 
   function after(action, args, result) {
-    if (off() || !COMPARE[action] || !result) return;
+    if (off() || !COMPARE[action] || !result || result._src === 'new') return; // 2026-12-02: ผลจากระบบใหม่เอง ไม่เทียบกับตัวเอง
     var list = pending().filter(function (p) { return !(p.action === action && JSON.stringify(p.args) === JSON.stringify(args)); });
     list.push({ action: action, args: args, gasAt: Date.now(), result: result, cid: newCid() });
     LiffApp.keep('shadow-pending', list.slice(-MAX_PENDING));
@@ -303,8 +303,92 @@ var Shadow = (function () {
     return r;
   }
 
+  // ---------- 2026-12-02 (เตรียมไว้ ปิดอยู่): หน้ารายงานอ่านจากระบบใหม่ก่อน ทีละรายงาน
+  // เปิด: config.js NEW_READS_URL = 'reads.json' + ใน reads.json ตั้งรายงานนั้นเป็น true / ปิดกลับ: ตั้ง false (มีผลตอนเปิดหน้าถัดไป) หรือ NEW_READS_URL ว่าง
+  // NEW_READS_URL ว่าง (ค่าเริ่มต้น) = เส้นทางเดิมทุกตัวอักษร ไม่มีคำขอเพิ่ม
+  // อ่านจากระบบใหม่ได้เมื่อ: เปิดรายงานนั้น + เป็นเจ้าของ (api ตอบเฉพาะเจ้าของ) + เครื่องนี้ไม่ได้บันทึกข้อมูลใน 15 นาที
+  //   + api บอกว่าข้อมูลสด (สัญญาณซิงก์ไม่เกิน 10 นาที และไม่มีรอบซิงก์ที่ข้อมูลเปลี่ยนในช่วงนั้น) + ตอบภายใน 4 วินาที
+  // ไม่เข้าเงื่อนไข / ล้ม = ใช้ผลของ Apps Script (ขอพร้อมกันตั้งแต่แรก — ไม่ช้ากว่าเดิม) ผู้ใช้ไม่เห็นข้อผิดพลาด
+  // ใช้ผลระบบใหม่ → ผลของ Apps Script ที่มาทีหลังยังส่งไปเทียบตามเดิม และถ้าตัวเลขต่างจะวาดใหม่ด้วยผลของ Apps Script (ตัวจริง)
+  var READ_FRESH_MS = 10 * 60 * 1000;
+  var READ_TIMEOUT_MS = 4000;
+  var WROTE_KEY = 'invoice-liff:wrote-at';   // common.js จดเวลาที่เครื่องนี้บันทึกข้อมูลสำเร็จ (ออกบิล ยกเลิก สต็อก ร้าน สินค้า รับชำระ)
+  var WROTE_GUARD_MS = 15 * 60 * 1000;
+  var flagsP = null;
+
+  function readsUrl() {
+    var c = typeof window !== 'undefined' && window.APP_CONFIG;
+    return c && typeof c.NEW_READS_URL === 'string' ? c.NEW_READS_URL : '';
+  }
+  /** สวิตช์ทีละรายงาน (ครั้งเดียวต่อการเปิดหน้า ไม่ใช้แคช) — อ่านไม่ได้ / ไม่ใช่ true = ปิด */
+  function readFlags() {
+    if (!flagsP) {
+      flagsP = (async function () {
+        var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+        var timer = ctl ? setTimeout(function () { ctl.abort(); }, 3000) : null;
+        try {
+          var res = await fetch(readsUrl() + (readsUrl().indexOf('?') < 0 ? '?' : '&') + 't=' + Date.now(), { cache: 'no-store', signal: ctl ? ctl.signal : undefined });
+          var j = res.ok ? await res.json() : null;
+          var out = {};
+          Object.keys(RESULT).forEach(function (a) { out[a] = !!(j && j[a] === true); });
+          return out;
+        } catch (e) {
+          return {};
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      })();
+    }
+    return flagsP;
+  }
+  function wroteRecently() {
+    try {
+      var t = Number(localStorage.getItem(WROTE_KEY)) || 0;
+      return t > 0 && Date.now() - t < WROTE_GUARD_MS;
+    } catch (e) {
+      return true; // อ่านไม่ได้ = ไม่เสี่ยง
+    }
+  }
+  /** ผลจากระบบใหม่ที่ใช้ได้ หรือ null */
+  function readNew(action, args) {
+    var timeout = new Promise(function (res) { setTimeout(function () { res(null); }, READ_TIMEOUT_MS); });
+    var ask = call(action, Object.assign({}, args, { gasAgoMs: READ_FRESH_MS })).then(function (r) {
+      if (denied(r)) return null;
+      return r && r.ok && r.comparable && r[RESULT[action]] && r[RESULT[action]].ready !== false ? r[RESULT[action]] : null;
+    }, function () { return null; });
+    return Promise.race([ask, timeout]);
+  }
+  function gasPart(action, g) { return action === 'summaryData' ? g.summary : g; }
+  function wrap(action, data) {
+    var d = Object.assign({}, data, { _src: 'new' });
+    return action === 'summaryData' ? { ok: true, summary: d, _src: 'new' } : Object.assign(d, { ok: true });
+  }
+
+  /**
+   * @param {string} action รายงาน / args = อาร์กิวเมนต์แบบที่ใช้เทียบ / gas() = คำขอเดิมไป Apps Script (Promise)
+   * @param {function(object, boolean)} late ผลของ Apps Script ที่มาหลังใช้ผลระบบใหม่ (same = ตัวเลขตรงกัน → ไม่ต้องวาดใหม่)
+   * @returns {Promise<object>} คำตอบรูปแบบเดียวกับ Apps Script (ผลระบบใหม่มี _src 'new')
+   */
+  function prefer(action, args, gas, late) {
+    if (!readsUrl() || off() || !RESULT[action]) return gas();
+    return readFlags().then(function (f) {
+      if (f[action] !== true || wroteRecently()) return gas();
+      var gp = gas();
+      return readNew(action, args).then(function (fresh) {
+        if (!fresh) return gp;
+        gp.then(function (g) {
+          if (!g || !g.ok || !late) return;
+          var same = false;
+          try { same = !COMPARE[action](gasPart(action, g), fresh).length; } catch (e) { same = false; }
+          try { late(g, same); } catch (e) { /* เงียบ */ }
+        }, function () { /* Apps Script ล้ม — ผลระบบใหม่ยังแสดง */ });
+        return wrap(action, fresh);
+      }, function () { return gp; });
+    }, function () { return gas(); });
+  }
+
   COMPARE = { summaryData: compareSummary, stockData: compareStock, stockReport: compareReport, profitData: compareProfit, profitBills: compareBills };
-  return { after: after, flush: flush, status: status, compareSummary: compareSummary, compareStock: compareStock, compareReport: compareReport, compareProfit: compareProfit, compareBills: compareBills, timeMs: timeMs };
+  return { after: after, flush: flush, status: status, prefer: prefer, WROTE_KEY: WROTE_KEY, compareSummary: compareSummary, compareStock: compareStock, compareReport: compareReport, compareProfit: compareProfit, compareBills: compareBills, timeMs: timeMs };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Shadow;

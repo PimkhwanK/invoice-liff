@@ -438,6 +438,7 @@ var LiffApp = (function () {
       if (r && !r.ok && AUTH_FAIL[r.code]) forget(); // ไม่มีสิทธิ์ → ลืมทุกอย่างที่จำไว้บนเครื่องนี้
       if (r && !r.ok && (r.code === 'token_expired' || r.code === 'token_invalid') && autoRelogin()) return new Promise(function () { /* กำลังไปหน้าเข้าสู่ระบบ */ });
       if (r && r.ok) touch();
+      if (r && r.ok && WRITE_ACTIONS[action]) markWrote(); // 2026-12-02: หน้ารายงานอ่านจาก Apps Script ช่วงนี้ (ไม่ใช่ระบบใหม่ที่ซิงก์ทุก 5 นาที)
       if (r && r.serverTiming) {
         var st = r.serverTiming;
         delete r.serverTiming; // ไม่จำ / ไม่ใช้เทียบข้อมูล
@@ -456,7 +457,14 @@ var LiffApp = (function () {
    * รอบ 64: ส่งคำขอแล้วไม่รอผล (keepalive — ส่งออกไปได้แม้หน้าเว็บกำลังปิด) สำหรับงานเบื้องหลังที่เซิร์ฟเวอร์มีทางสำรองเอง
    * ใช้กับ finalizeStock หลังทำ PDF (ไม่ถึง / ล้ม = ซิงก์ 5 นาทีหักให้) — ไม่ throw ไม่แสดงอะไร
    */
+  // 2026-12-02: การบันทึกที่เปลี่ยนตัวเลขในรายงาน → จดเวลา (shadow.js ไม่อ่านรายงานจากระบบใหม่ 15 นาทีหลังจากนั้น)
+  var WRITE_ACTIONS = { createDocument: 1, cancelDocument: 1, stockMove: 1, finalizeStock: 1, debtPay: 1, upsertShop: 1, upsertProduct: 1, setStockAlert: 1, brandFill: 1, setKnownBrands: 1 };
+  function markWrote() {
+    try { localStorage.setItem('invoice-liff:wrote-at', String(Date.now())); } catch (e) { /* ไม่เป็นไร */ }
+  }
+
   function fire(action, payload) {
+    if (WRITE_ACTIONS[action]) markWrote();
     var idToken = '';
     try { idToken = liff.getIDToken() || ''; } catch (e) { idToken = ''; }
     var body = Object.assign({}, payload || {}, { action: action, idToken: idToken, type: (payload && payload.type) || MODE });
