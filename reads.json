@@ -1,7 +1,7 @@
 {
-  "summaryData": false,
-  "stockData": false,
-  "stockReport": false,
+  "summaryData": true,
+  "stockData": true,
+  "stockReport": true,
   "profitData": false,
-  "profitBills": false
+  "profitBills": true
 }
