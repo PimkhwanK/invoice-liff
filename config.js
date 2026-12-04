@@ -18,5 +18,5 @@ window.APP_CONFIG = {
   SHADOW_API_URL: 'https://zqiuhdifenqnsltdkptx.supabase.co/functions/v1/api',
   // 2026-12-02 (เตรียมไว้ ปิดอยู่): หน้ารายงานอ่านจากระบบใหม่ก่อน — ว่าง = ปิดทั้งหมด (ไม่มีคำขอเพิ่ม)
   // เปิด = 'reads.json' แล้วเลือกรายงานที่จะเปิดในไฟล์ reads.json (true/false) — ปิดกลับทีละรายงานในไฟล์นั้นได้ทันที
-  NEW_READS_URL: ''
+  NEW_READS_URL: 'reads.json'
 };
