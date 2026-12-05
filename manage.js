@@ -167,7 +167,7 @@
       '<button type="button" class="btn" id="bf-btn">เติมยี่ห้อให้สินค้า</button></div>' + // รอบ 42
       '<p class="small muted hidden" id="cost-audit"></p>' + // รอบ 44: ผลตรวจระบบต้นทุนล่าสุด
       '<ul class="list" id="list"></ul></section>' +
-      '<section class="card hidden" id="shadow-card"></section>'; // จุด B: ผลเทียบกับระบบใหม่ (เจ้าของเท่านั้น)
+      '<section class="card hidden" id="shadow-card"></section>'; // จุด B: ผลเทียบกับระบบใหม่ (เฉพาะคนที่ api ให้ผ่าน)
     var q = $('q');
     function draw() {
       var term = q.value.trim().toLowerCase();
@@ -193,7 +193,7 @@
   }
 
   /**
-   * จุด B (ย้ายฐานข้อมูล): การ์ด "เทียบกับระบบใหม่" — เห็นเฉพาะเจ้าของ (api ของ Supabase ตอบ not_owner = ไม่แสดง)
+   * จุด B (ย้ายฐานข้อมูล): การ์ด "เทียบกับระบบใหม่" — เห็นเมื่อ api ของ Supabase ให้ผ่าน (รายชื่อ ALLOWED_LINE_USER_IDS + สถานะ TRUE ในแท็บผู้ใช้ / ปฏิเสธ = ไม่แสดง)
    * ปิด (config.js ไม่มี SHADOW_API_URL) / ล่ม = ไม่แสดง ไม่กระทบหน้านี้
    */
   async function shadowCard() {
