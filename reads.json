@@ -2,6 +2,6 @@
   "summaryData": true,
   "stockData": true,
   "stockReport": true,
-  "profitData": false,
+  "profitData": true,
   "profitBills": true
 }
