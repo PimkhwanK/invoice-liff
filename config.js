@@ -21,5 +21,5 @@ window.APP_CONFIG = {
   NEW_READS_URL: 'reads.json',
   // เฟส A (2026-12-15 เตรียมไว้ ปิดอยู่): โหมดเงาของการออกบิล — ที่อยู่ Edge Function "issue" เช่น https://<project-ref>.supabase.co/functions/v1/issue
   // ว่าง = ปิด (ไม่มีคำขอเพิ่ม) / เปิด = หน้าออกบิลส่งคำขอเดียวกันไปให้ระบบใหม่คำนวณเทียบ (ไม่บันทึกบิล ไม่รอผล)
-  ISSUE_SHADOW_URL: ''
+  ISSUE_SHADOW_URL: 'https://zqiuhdifenqnsltdkptx.supabase.co/functions/v1/issue'
 };
