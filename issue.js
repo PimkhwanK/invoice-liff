@@ -852,6 +852,8 @@
     if (CASH) { if (S.cashTest) body.test = true; }
     else body.firstDocNo = S.reviewNo; // ชื่อ firstDocNo เดิม (รอบ 7) — รอบ 10 ใช้กับทุกใบ
     if (S.fromInv) body.fromInvoice = { docNo: S.fromInv.no, docType: S.fromInv.type }; // รอบ 27
+    // เฟส A (2026-12-15): โหมดเงา — ส่งคำขอเดียวกันไประบบใหม่แบบไม่รอผล (ปิดอยู่ = ไม่ทำอะไร) ไม่มีผลกับการออกบิลด้านล่าง
+    try { if (typeof Shadow === 'object' && Shadow.issueShadow) Shadow.issueShadow(Object.assign({ type: CASH ? 'cash' : 'tax' }, body)); } catch (e) { /* ไม่กระทบการออกบิล */ }
     var r = await LiffApp.api('createDocument', body);
     if (!r.ok) {
       msg.innerHTML = '';

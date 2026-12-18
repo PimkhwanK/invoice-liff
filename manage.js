@@ -241,8 +241,24 @@
       ((r.diffs || []).length ? '<p class="small muted">ช่องที่ไม่ตรงล่าสุด</p><ul class="list small" id="shadow-diffs">' + r.diffs.slice(0, 5).map(function (x) {
         var name = (NAMES.filter(function (n) { return n[0] === x.action; })[0] || [])[1];
         return '<li><span class="grow">' + (name ? esc(name) + ' · ' : '') + esc(x.path) + '</span><span>' + esc(x.note) + '</span></li>';
-      }).join('') + '</ul>' : '');
+      }).join('') + '</ul>' : '') + issueBox(r.issue);
     box.classList.remove('hidden');
+  }
+
+  /**
+   * เฟส A (2026-12-15): ระบบออกบิลใหม่ — บิลที่รอเข้าชีต + ผลเทียบโหมดเงา 14 วัน (api รุ่นก่อน / ฐานยังไม่ลง migration = ไม่แสดง)
+   */
+  function issueBox(x) {
+    if (!x || typeof x !== 'object') return '';
+    var v = x.shadow || {};
+    var n = function (k) { return Number(v[k] || 0); };
+    var late = Number(x.pending || 0) > 0 && Number(x.oldestMin || 0) >= 10;
+    return '<h3 id="issue-head">ระบบออกบิลใหม่</h3><ul class="list small" id="issue-status">' +
+      '<li><span class="grow">บิลที่รอเข้าชีต: </span><b id="issue-pending" class="' + (late ? 'audit-bad' : '') + '">' + Number(x.pending || 0) + ' ใบ' +
+        (Number(x.pending || 0) > 0 ? ' (ค้างนานสุด ' + Number(x.oldestMin || 0) + ' นาที)' : '') + '</b></li>' +
+      '<li><span class="grow">เทียบเงา 14 วัน: </span><span id="issue-shadow">ตรง ' + n('match') + ' · ไม่ตรง ' + (n('mismatch') + n('fallback_but_gas_ok') + n('edge_ok_gas_none')) +
+        ' · ข้าม ' + (n('skip_stale') + n('no_bill')) + ' · ส่งระบบเดิมตามคาด ' + n('fallback_expected') + ' · รอเทียบ ' + n('waiting') + '</span></li>' +
+      (x.lastBad ? '<li><span class="grow">ไม่ตรงล่าสุด: </span><span>' + esc(x.lastBad) + ' น.</span></li>' : '') + '</ul>';
   }
 
   /** รอบ 44: "ตรวจต้นทุนล่าสุด: ปกติ / ผิดปกติ N รายการ (วันที่)" — ยังไม่ได้เปิดระบบต้นทุน / ยังไม่เคยตรวจ / โหลดไม่ได้ = ไม่แสดง */

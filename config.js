@@ -18,5 +18,8 @@ window.APP_CONFIG = {
   SHADOW_API_URL: 'https://zqiuhdifenqnsltdkptx.supabase.co/functions/v1/api',
   // 2026-12-02 (เตรียมไว้ ปิดอยู่): หน้ารายงานอ่านจากระบบใหม่ก่อน — ว่าง = ปิดทั้งหมด (ไม่มีคำขอเพิ่ม)
   // เปิด = 'reads.json' แล้วเลือกรายงานที่จะเปิดในไฟล์ reads.json (true/false) — ปิดกลับทีละรายงานในไฟล์นั้นได้ทันที
-  NEW_READS_URL: 'reads.json'
+  NEW_READS_URL: 'reads.json',
+  // เฟส A (2026-12-15 เตรียมไว้ ปิดอยู่): โหมดเงาของการออกบิล — ที่อยู่ Edge Function "issue" เช่น https://<project-ref>.supabase.co/functions/v1/issue
+  // ว่าง = ปิด (ไม่มีคำขอเพิ่ม) / เปิด = หน้าออกบิลส่งคำขอเดียวกันไปให้ระบบใหม่คำนวณเทียบ (ไม่บันทึกบิล ไม่รอผล)
+  ISSUE_SHADOW_URL: ''
 };

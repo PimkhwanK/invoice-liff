@@ -392,8 +392,30 @@ var Shadow = (function () {
     }, function () { return gas(); });
   }
 
+  // ---------- เฟส A (2026-12-15) โหมดเงาของการออกบิล (ปิดอยู่: config.js ISSUE_SHADOW_URL ว่าง = ไม่มีคำขอเพิ่ม)
+  // ส่งคำขอเดียวกับ createDocument (requestId เดียวกัน) ไป Edge Function "issue" แบบไม่รอผล — Edge คำนวณอย่างเดียว ไม่บันทึกบิล
+  // ซิงก์รอบหลังเทียบกับบิลจริงของ Apps Script / ล้มหรือช้าอย่างไรก็ไม่กระทบการออกบิลจริง (ไม่ await ไม่จับผล)
+  function issueUrl() {
+    var c = window.APP_CONFIG || {};
+    return String(c.ISSUE_SHADOW_URL || '').trim();
+  }
+  function issueShadow(body) {
+    var u = issueUrl();
+    if (!u || typeof fetch !== 'function') return false;
+    try {
+      var idToken = '';
+      try { idToken = liff.getIDToken() || ''; } catch (e) { idToken = ''; }
+      var p = fetch(u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, keepalive: true,
+        body: JSON.stringify(Object.assign({}, body, { action: 'shadow', idToken: idToken })) });
+      if (p && typeof p.catch === 'function') p.catch(function () {});
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   COMPARE = { summaryData: compareSummary, stockData: compareStock, stockReport: compareReport, profitData: compareProfit, profitBills: compareBills };
-  return { after: after, flush: flush, status: status, prefer: prefer, WROTE_KEY: WROTE_KEY, compareSummary: compareSummary, compareStock: compareStock, compareReport: compareReport, compareProfit: compareProfit, compareBills: compareBills, timeMs: timeMs };
+  return { after: after, flush: flush, status: status, prefer: prefer, issueShadow: issueShadow, WROTE_KEY: WROTE_KEY, compareSummary: compareSummary, compareStock: compareStock, compareReport: compareReport, compareProfit: compareProfit, compareBills: compareBills, timeMs: timeMs };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Shadow;
